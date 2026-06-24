@@ -1,5 +1,6 @@
 ﻿// @ts-nocheck
 import { useEffect, useRef, useState } from "react";
+import { BrowserMultiFormatReader } from "@zxing/browser";
 // use reference is used to keep and update a value later 
 import { LS } from "../utils/storage";
 import { POSCartPanel } from "./pos/POSCartPanel";
@@ -18,12 +19,14 @@ export const POSScreen = ({ user, settings, notify }) => {
   const [paymentMode, setPaymentMode] = useState(false);
   const [receipt, setReceipt] = useState(null);
   const [lastBarcode, setLastBarcode] = useState("");
+  const [lastScannedProduct, setLastScannedProduct] = useState(null);
 
   const videoRef = useRef(null);
-  const streamRef = useRef(null);
-  const scanIntervalRef = useRef(null);
+  const zxingControlsRef = useRef(null);
   const scanningRef = useRef(false);
   const lastBarcodeRef = useRef("");
+  const lastScanTimeRef = useRef(0);
+  const lastScanFoundRef = useRef(false);
 
   const cur = settings.currency || "\u20a6";
   const tax = (settings.taxRate || 0) / 100;
@@ -33,6 +36,21 @@ export const POSScreen = ({ user, settings, notify }) => {
    : Math.min(discount, subtotal);
   const taxAmt = (subtotal - discountAmt) * tax;
   const total = subtotal - discountAmt + taxAmt;
+
+  const normalizeBarcode = (code = "") => String(code).replace(/\D/g, "");
+
+  const findProductByBarcode = (code) => {
+    const scannedCode = normalizeBarcode(code);
+    if (!scannedCode) return null;
+    const products = LS.get("pos_products", []);
+
+    return products.find((item) => {
+      const productCode = normalizeBarcode(item.barcode);
+      return productCode === scannedCode ||
+        productCode === scannedCode.replace(/^0/, "") ||
+        productCode.replace(/^0/, "") === scannedCode;
+    });
+  };
 
   const searchProducts = (query) => {
     setSearchQuery(query);
@@ -44,17 +62,20 @@ export const POSScreen = ({ user, settings, notify }) => {
     }
 
     const q = query.toLowerCase();
+    const barcodeQuery = normalizeBarcode(query);
     const products = LS.get("pos_products", []);
     const results = products.filter((product) =>
-      product.name.toLowerCase().includes(q) ||
-      product.barcode.includes(query) ||
-      product.category.toLowerCase().includes(q)
+      String(product.name || "").toLowerCase().includes(q) ||
+      (barcodeQuery && normalizeBarcode(product.barcode).includes(barcodeQuery)) ||
+      String(product.category || "").toLowerCase().includes(q)
     );
 
     setSearchResults(results.slice(0, 8));
   };
 
-  const addToCart = (product) => {
+  const addToCart = (product, options = {}) => {
+    const shouldClearSearch = options.clearSearch !== false;
+
     if (product.stock <= 0) {
       notify("Out of stock!", "error");
       return;
@@ -73,8 +94,10 @@ export const POSScreen = ({ user, settings, notify }) => {
       return prev.map((item) => item.id === product.id ? { ...item, qty: item.qty + 1 } : item);
     });
 
-    setSearchQuery("");
-    setSearchResults([]);
+    if (shouldClearSearch) {
+      setSearchQuery("");
+      setSearchResults([]);
+    }
   };
 
   const removeFromCart = (id) => setCart((prev) => prev.filter((item) => item.id !== id));
@@ -98,57 +121,74 @@ export const POSScreen = ({ user, settings, notify }) => {
     }).filter(Boolean));
   };
 
+  const showScannedProduct = (code, product) => {
+    setLastBarcode(code);
+    setLastScannedProduct(product);
+    setSearchQuery(product.barcode || code);
+    setSearchResults([product]);
+  };
+
   const handleBarcodeDetected = (code) => {
-    const products = LS.get("pos_products", []);
-    const product = products.find((item) => item.barcode === code);
+    const product = findProductByBarcode(code);
 
     if (product) {
-      addToCart(product);
-      notify(`Added: ${product.name}`, "success");
-      return;
+      showScannedProduct(code, product);
+      addToCart(product, { clearSearch: false });
+      notify(`Added: ${product.name} - ${cur}${product.price}`, "success");
+      return true;
     }
 
+    setLastBarcode(code);
+    setLastScannedProduct(null);
+    setSearchQuery(code);
+    setSearchResults([]);
     notify(`Barcode ${code} not found in system`, "error");
+    return false;
+  };
+
+  const processDetectedBarcode = (code) => {
+    const normalizedCode = normalizeBarcode(code);
+    const now = Date.now();
+    const isSameBarcode = normalizedCode && normalizedCode === lastBarcodeRef.current;
+    const shouldRetryMissingBarcode = isSameBarcode && !lastScanFoundRef.current && now - lastScanTimeRef.current > 1800;
+
+    if (normalizedCode && (!isSameBarcode || shouldRetryMissingBarcode)) {
+      lastBarcodeRef.current = normalizedCode;
+      lastScanTimeRef.current = now;
+      lastScanFoundRef.current = handleBarcodeDetected(code);
+    }
   };
 
   const startScanning = async () => {
     try {
-      const stream = await navigator.mediaDevices.getUserMedia({ video: { facingMode: "environment" } });
-      streamRef.current = stream;
-      scanningRef.current = true;
+      if (!navigator.mediaDevices?.getUserMedia) {
+        notify("Camera is not available in this browser.", "error");
+        return;
+      }
 
-if (videoRef.current) videoRef.current.srcObject = stream;
-// Show camera video inside this video tag
+      scanningRef.current = true;
       setScanning(true);
 
-      if ("BarcodeDetector" in window) {
-        const detector = new window.BarcodeDetector({
-          formats: ["ean_13", "ean_8", "upc_a", "upc_e", "code_128", "qr_code", "code_39"],
-        });
+      const reader = new BrowserMultiFormatReader();
+      const cameraConstraints = { video: { facingMode: { ideal: "environment" } } };
+      const fallbackConstraints = { video: true };
 
-        const detect = async () => {
-          if (!videoRef.current || !scanningRef.current) return;
+      const scanFrom = (constraints) => reader.decodeFromConstraints(
+        constraints,
+        videoRef.current,
+        (result) => {
+          if (result && scanningRef.current) processDetectedBarcode(result.getText());
+        }
+      );
 
-          try {
-            const barcodes = await detector.detect(videoRef.current);
-            if (!barcodes.length) return;
-
-            const code = barcodes[0].rawValue;
-            if (code && code !== lastBarcodeRef.current) {
-              lastBarcodeRef.current = code;
-              setLastBarcode(code);
-              handleBarcodeDetected(code);
-            }
-          } catch {}
-        };
-
-   scanIntervalRef.current = setInterval(detect, 500);
-  //  the scanner ckecks bacodes every sec 
-      } else {
-        notify("BarcodeDetector not supported. Use manual search or type barcode.", "error");
+      try {
+        zxingControlsRef.current = await scanFrom(cameraConstraints);
+      } catch {
+        zxingControlsRef.current = await scanFrom(fallbackConstraints);
       }
     } catch {
       scanningRef.current = false;
+      setScanning(false);
       notify("Camera access denied or unavailable.", "error");
     }
   };
@@ -156,33 +196,33 @@ if (videoRef.current) videoRef.current.srcObject = stream;
   const stopScanning = () => {
     scanningRef.current = false;
 
-    if (streamRef.current) {
-      streamRef.current.getTracks().forEach((track) => track.stop());
-      streamRef.current = null;
+    if (zxingControlsRef.current) {
+      zxingControlsRef.current.stop();
+      zxingControlsRef.current = null;
     }
 
-    if (scanIntervalRef.current) {
-      clearInterval(scanIntervalRef.current);
-      scanIntervalRef.current = null;
+    if (videoRef.current?.srcObject) {
+      videoRef.current.srcObject.getTracks?.().forEach((track) => track.stop());
+      videoRef.current.srcObject = null;
     }
-
-    if (videoRef.current) videoRef.current.srcObject = null;
     lastBarcodeRef.current = "";
+    lastScanTimeRef.current = 0;
+    lastScanFoundRef.current = false;
     setScanning(false);
     setLastBarcode("");
+    setLastScannedProduct(null);
   };
 
   const handleManualBarcode = (event) => {
     if (event.key !== "Enter") return;
 
     const code = searchQuery.trim();
-    const products = LS.get("pos_products", []);
-    const product = products.find((item) => item.barcode === code);
+    const product = findProductByBarcode(code);
 
     if (product) {
-      addToCart(product);
-      setSearchQuery("");
-      setSearchResults([]);
+      showScannedProduct(code, product);
+      addToCart(product, { clearSearch: false });
+      notify(`Added: ${product.name} - ${cur}${product.price}`, "success");
       return;
     }
 
@@ -204,6 +244,8 @@ if (videoRef.current) videoRef.current.srcObject = stream;
         searchQuery={searchQuery}
         searchResults={searchResults}
         scanning={scanning}
+        lastBarcode={lastBarcode}
+        lastScannedProduct={lastScannedProduct}
         videoRef={videoRef}
         onSearch={searchProducts}
         onManualBarcode={handleManualBarcode}

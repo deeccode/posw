@@ -9,8 +9,7 @@ export const AuthInput = ({
 }) => ( 
   
   <div> 
-    {label}
-<label 
+    <label 
       style={{ 
       color: "rgba(255,255,255,0.7)", 
       fontSize: 12, 
@@ -18,7 +17,8 @@ export const AuthInput = ({
       display: "block", 
       marginBottom: 6
        }}>  
-</label> 
+      {label}
+    </label> 
 <input type={type} value={value} 
 // onchange Runs whenever the user types something.
 onChange={e => onChange(e.target.value)} 
@@ -27,7 +27,7 @@ style={{
          width: "100%", 
         padding: "10px 12px", 
         borderRadius: 10,
-         border: "1px solid rgba(255,255,255,0.15", 
+         border: "1px solid rgba(255,255,255,0.15)", 
          background: "rgba(255,255,255,0.08)", 
          color: "#fff", 
          fontSize: 14, 
