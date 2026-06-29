@@ -81,7 +81,7 @@ export const seedDemoData = () => {
   const products = [ 
 
     { id: "p1", 
-      barcode: "5901234123457",
+      barcode: "5901234123458",
        name: "Oreo Cookies",
         category: "Snacks",
          price: 250, 
