@@ -1,484 +1,261 @@
-// @ts-nocheck 
+// @ts-nocheck
+import { useState } from "react";
 import { LS } from "../utils/storage";
 import { fmt, fmtDate } from "../utils/format";
-//  Component declaration 
-export const DashboardScreen = ({ settings }) => { 
-  const cur = settings.currency || "₦"; 
 
-  const getTxnTime = (txn) => {
-    const time = Number(txn?.timestamp);
+const DASHBOARD_RESET_KEY = "pos_dashboard_history_reset_v1";
 
-    if (Number.isFinite(time)) return time;
-    const parsed = Date.parse(txn?.timestamp);
-    return Number.isFinite(parsed)
-     ? parsed : 0;
+const getTxnTime = (txn) => {
+  const numericTime = Number(txn?.timestamp);
+  if (Number.isFinite(numericTime)) return numericTime;
+
+  const parsed = Date.parse(txn?.timestamp);
+  return Number.isFinite(parsed) ? parsed : 0;
+};
+
+export const DashboardScreen = ({ settings }) => {
+  const cur = settings.currency || "\u20a6";
+  const [, setResetToken] = useState(() => {
+    if (!LS.get(DASHBOARD_RESET_KEY, false)) {
+      LS.set("pos_transactions", []);
+      LS.set(DASHBOARD_RESET_KEY, true);
+      return 1;
+    }
+
+    return 0;
+  });
+
+  const clearDashboardHistory = () => {
+    LS.set("pos_transactions", []);
+    LS.set(DASHBOARD_RESET_KEY, true);
+    setResetToken((value) => value + 1);
   };
-  const txns = LS.get("pos_transactions", [])
-  .sort((a, b) => getTxnTime(b) - getTxnTime(a));
-  // show the newest first  
-  const products =
-   LS.get("pos_products", []); 
-  const today = new Date();
-   today.setHours(0, 0, 0, 0); 
-  const sevenDaysStart = new Date(today); sevenDaysStart.setDate(sevenDaysStart.getDate() - 6); 
 
-  const todayTxns =
-   txns.filter(t => getTxnTime(t) >= today.getTime()); 
-  const todayRevenue = 
-  todayTxns.reduce((s, t) => s + t.total, 0); 
-  // add all sales 
-  const todayCost =
-   todayTxns.reduce((s, t) => s + (t.items || []).reduce((a, i) => a + (i.cost || 0) * i.qty, 0), 0); 
-  //  Calculate how much those products cost the store
+  const txns = LS.get("pos_transactions", []).sort(
+    (a, b) => getTxnTime(b) - getTxnTime(a)
+  );
+  const products = LS.get("pos_products", []);
+
+  const today = new Date();
+  today.setHours(0, 0, 0, 0);
 
   const monthStart = new Date();
-   monthStart.setDate(1); monthStart.setHours(0, 0, 0, 0); 
-  const monthTxns = txns.filter(t => getTxnTime(t) >= monthStart.getTime()); 
-  // keep only this month's sales
+  monthStart.setDate(1);
+  monthStart.setHours(0, 0, 0, 0);
 
-  const monthRevenue = 
-  // find product running low 
-  monthTxns.reduce((s, t) => s + t.total, 0); 
+  const sevenDaysStart = new Date(today);
+  sevenDaysStart.setDate(sevenDaysStart.getDate() - 6);
+
+  const todayTxns = txns.filter((txn) => getTxnTime(txn) >= today.getTime());
+  const monthTxns = txns.filter((txn) => getTxnTime(txn) >= monthStart.getTime());
+  const recentTxns = txns.filter((txn) => getTxnTime(txn) >= sevenDaysStart.getTime());
+
+  const todayRevenue = todayTxns.reduce((sum, txn) => sum + (txn.total || 0), 0);
+  const todayCost = todayTxns.reduce(
+    (sum, txn) =>
+      sum +
+      (txn.items || []).reduce(
+        (itemSum, item) => itemSum + (item.cost || 0) * (item.qty || 0),
+        0
+      ),
+    0
+  );
+  const monthRevenue = monthTxns.reduce((sum, txn) => sum + (txn.total || 0), 0);
+
   const lowStockItems = products.filter(
-    p =>
-     p.stock > 0 &&
-     p.stock <= p.minStock
-  ); 
+    (product) => product.stock > 0 && product.stock <= product.minStock
+  );
+  const outStockItems = products.filter((product) => product.stock === 0);
+  const stockAlerts = [...outStockItems, ...lowStockItems].sort(
+    (a, b) => a.stock - b.stock
+  );
 
-  const outStockItems = 
-  products.filter(p => p.stock === 0); 
-  // product completly finisined
-
-  const stockAlerts =
-   [...outStockItems, ...lowStockItems].sort((a, b) => a.stock - b.stock); 
-   // combine both lists 
-  const lowStock = lowStockItems.length;
-  const outStock = outStockItems.length; 
-  // count these products 
-
-  // Top products 
   const salesMap = {};
-  // empty score board  
+  txns.forEach((txn) => {
+    (txn.items || []).forEach((item) => {
+      salesMap[item.name] = (salesMap[item.name] || 0) + (item.qty || 0);
+    });
+  });
 
-  txns.forEach(
-    // look at each transation 
-    t =>
-       (t.items || []).forEach(
-        i => { 
-          salesMap[i.name] =
-           (salesMap[i.name] || 0)
-            + i.qty;
-           })); 
-          //  then add quantity sold 
+  const topProducts = Object.entries(salesMap)
+    .sort((a, b) => b[1] - a[1])
+    .slice(0, 5);
 
-  const topProducts = 
-  Object.entries(salesMap)
-  .sort((a, b) => b[1] - a[1])
-  .slice(0, 5); 
+  const daily = Array.from({ length: 7 }, (_, index) => {
+    const start = new Date();
+    start.setDate(start.getDate() - (6 - index));
+    start.setHours(0, 0, 0, 0);
 
-  // Last 7 days revenue and calculate 
-  const daily =
-   Array.from({ length: 7 }, 
-    (_, i) => { 
+    const end = new Date(start);
+    end.setHours(23, 59, 59, 999);
 
-    const d = new Date(); d.setDate(d.getDate() - (6 - i)); d.setHours(0, 0, 0, 0); 
+    const value = txns
+      .filter((txn) => {
+        const time = getTxnTime(txn);
+        return time >= start.getTime() && time <= end.getTime();
+      })
+      .reduce((sum, txn) => sum + (txn.total || 0), 0);
 
-    const end = new Date(d); end.setHours(23, 59, 59, 999); 
+    return {
+      label: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][start.getDay()],
+      value,
+    };
+  });
 
-    const rev = txns.filter(t => getTxnTime(t) >= d.getTime() && getTxnTime(t) <= end.getTime()).reduce((s, t) => s + t.total, 0); 
+  const maxDaily = Math.max(...daily.map((day) => day.value), 1);
 
-    return { label: ["Sun", "Mon", "Tue", "Wed", "Thu", "Fri", "Sat"][d.getDay()], value: rev }; 
+  const stats = [
+    {
+      label: "Today's Revenue",
+      value: fmt(todayRevenue, cur),
+      sub: `${todayTxns.length} transactions`,
+      tone: "success",
+      icon: "NGN",
+    },
+    {
+      label: "Today's Profit",
+      value: fmt(todayRevenue - todayCost, cur),
+      sub: "After product cost",
+      tone: "info",
+      icon: "PRO",
+    },
+    {
+      label: "Monthly Revenue",
+      value: fmt(monthRevenue, cur),
+      sub: `${monthTxns.length} transactions`,
+      tone: "accent",
+      icon: "MON",
+    },
+    {
+      label: "Stock Alerts",
+      value: stockAlerts.length,
+      sub: `${outStockItems.length} out, ${lowStockItems.length} low`,
+      tone: "warning",
+      icon: "STK",
+    },
+  ];
 
-  }); 
+  return (
+    <main className="dashboard-page">
+      <section className="dashboard-container">
+        <header className="dashboard-header">
+          <div>
+            <p className="dashboard-eyebrow">Overview</p>
+            <h2 className="dashboard-heading">Dashboard</h2>
+          </div>
+          <div className="dashboard-header-actions">
+            <button
+              className="dashboard-clear-button"
+              onClick={clearDashboardHistory}
+              type="button"
+            >
+              Clear Dashboard
+            </button>
+            <div className="dashboard-date">{fmtDate(Date.now())}</div>
+          </div>
+        </header>
 
-  const maxDaily = 
-  Math.max(...daily.map(d => d.value), 1
-); 
-// then find the biggest day 
-  const recentTxns =
-   txns.filter(t => getTxnTime(t) >= sevenDaysStart.getTime()); 
+        <section className="dashboard-stats" aria-label="Dashboard summary">
+          {stats.map((stat) => (
+            <article className="dashboard-card dashboard-stat-card" key={stat.label}>
+              <div className={`dashboard-stat-icon dashboard-tone-${stat.tone}`}>
+                {stat.icon}
+              </div>
+              <div className="dashboard-stat-copy">
+                <p>{stat.label}</p>
+                <strong className={`dashboard-tone-text-${stat.tone}`}>
+                  {stat.value}
+                </strong>
+                <span>{stat.sub}</span>
+              </div>
+            </article>
+          ))}
+        </section>
 
-  const stats = [ 
-    { label: "Today's Revenue",
-       value: fmt(todayRevenue, cur), 
-     sub: `${todayTxns.length} transactions`, 
-      color: "#22c55e",
-       icon: "💰" }, 
-
-    { label: "Today's Profit",
-       value: fmt(todayRevenue - todayCost, cur), 
-       sub: "After cost of goods", 
-       color: "#3b82f6", icon: "📈" }, 
-
-    { label: "Monthly Revenue",
-       value: fmt(monthRevenue, cur),
-        sub: `${monthTxns.length} transactions`, 
-        color: "#a855f7", 
-        icon: "📅" }, 
-
-    { label: "Stock Alerts", 
-      value: lowStock + outStock,
-      sub: `${outStock} out, ${lowStock} low`,
-      color: "#f59e0b",
-       icon: "⚠️" }, 
-  ]; 
-  return ( 
-
-    <div className="dashboard-page"
-     style={{ 
-      height: "100%",
-       overflowY: "auto", 
-       background: "#0f172a", 
-       padding: 24 
-       }}> 
-
-      <div className="dashboard-container" 
-      style={{
-         maxWidth: 1200
-          }}> 
-
-        <h2 className="dashboard-heading"
-         style={{ 
-          color: "#fff",
-           fontSize: 22,
-            fontWeight: 700,
-             margin: "0 0 24px" 
-             }}>Dashboard Overview</h2> 
-
-        {/* Stats */} 
-        <div className="dashboard-stats"
-         style={{ 
-          display: "grid",
-           gridTemplateColumns: "repeat(4, 1fr)", 
-           gap: 16, 
-           marginBottom: 24
-            }}> 
-
-          {stats.map(s => ( 
-            <div className="dashboard-card"
-             key={s.label}
-              style={{ 
-                background: "#1e293b",
-                 borderRadius: 16,
-                  padding: 20,
-                   border: "1px solid rgba(255,255,255,0.06)" 
-            }}> 
-              <div 
-              style={{
-                 fontSize: 28,
-                  marginBottom: 10 
-                  }}>
-                    {s.icon}
-                </div> 
-              <div 
-              style={{
-                 color: "#64748b",
-                  fontSize: 12,
-                   marginBottom: 4
-                    }}>
-                      {s.label}
-                </div> 
-              <div 
-              style={{
-                 color: s.color,
-                  fontSize: 22,
-                   fontWeight: 800
-                    }}>
-                      {s.value}
-                </div> 
-              <div 
-              style={{ 
-                color: "#475569",
-                 fontSize: 11,
-                  marginTop: 4 
-                  }}>
-                    {s.sub}
-                </div> 
-            </div> 
-          ))} 
-        </div> 
-        <div className="dashboard-grid" 
-        style={{ 
-          display: "grid", 
-          gridTemplateColumns: "1fr 1fr",
-           gap: 20 
-        }}> 
-          {/* Revenue Chart */} 
-          <div className="dashboard-card" 
-          style={{ 
-            background: "#1e293b",
-           borderRadius: 16, 
-           padding: 20, 
-           border: "1px solid rgba(255,255,255,0.06)" 
-          }}> 
-            <div 
-            style={{ 
-              color: "#fff", 
-              fontWeight: 700, 
-              marginBottom: 16 
-              }}>
-                Last 7 Days Revenue
-              </div> 
-            <div style={{ 
-                display: "flex", 
-                alignItems: "flex-end", 
-               gap: 8, 
-                height: 120 
-            }}> 
-
-              {daily.map((d, i) => ( 
-                <div key={i} style={{ 
-                  flex: 1, 
-                  display: "flex", 
-                  flexDirection: "column", alignItems: "center", 
-                  gap: 4
-                   }}> 
-
-                  <div style={{
-                     width: "100%", 
-                     background: d.value > 0 ? "linear-gradient(180deg, #22c55e, #16a34a)" : "rgba(255,255,255,0.05)", borderRadius: "4px 4px 0 0", height: `${(d.value / maxDaily) * 90 + 2}px`, minHeight: 2, transition: "height 0.3s"
-                      }} /> 
-                  <div style={{ color: "#475569", fontSize: 10 
-                  }}>{d.label}
-                  </div> 
-                </div> 
-              ))} 
-            </div> 
-          </div> 
-          {/* Top Products */} 
-          <div className="dashboard-card" 
-          style={{ 
-            background: "#1e293b", 
-            borderRadius: 16, 
-            padding: 20, 
-            border: "1px solid rgba(255,255,255,0.06)" 
-            }}> 
-
-            <div 
-            style={{
-               color: "#fff",
-                fontWeight: 700, 
-              marginBottom: 16
-               }}>
-                Top Selling Products
-                </div> 
-            {topProducts.length === 0 ? <div style={{
-               color: "#334155", 
-               fontSize: 13 
-              }}>No sales yet
-              </div> 
-              : topProducts.map(([name, qty], i) => ( 
-
-              <div key={name} 
-              style={{ 
-                display: "flex",
-                 alignItems: "center",
-                  gap: 10, 
-                  marginBottom: 12 
-                  }}> 
-
-                <div 
-                style={{ 
-                  width: 24,
-                   height: 24,
-                    borderRadius: 6,
-                     background: "rgba(34,197,94,0.15)",
-                      color: "#22c55e",
-                       fontSize: 11, 
-                       fontWeight: 700,
-                        display: "flex",
-                         alignItems: "center", justifyContent: "center"
-                          }}>{i + 1}</div> 
-
-                <div 
-                style={{
-                   flex: 1
-                    }}> 
-
+        <section className="dashboard-grid">
+          <article className="dashboard-card">
+            <div className="dashboard-card-title">Last 7 Days Revenue</div>
+            <div className="dashboard-chart" aria-label="Last 7 days revenue chart">
+              {daily.map((day) => (
+                <div className="dashboard-chart-day" key={day.label}>
                   <div
-                   style={{ 
-                    color: "#e2e8f0",
-                     fontSize: 13, 
-                     fontWeight: 500
-                      }}>{name}</div> 
+                    className="dashboard-chart-bar"
+                    style={{ height: `${Math.max((day.value / maxDaily) * 100, 3)}%` }}
+                    title={`${day.label}: ${fmt(day.value, cur)}`}
+                  />
+                  <span>{day.label}</span>
+                </div>
+              ))}
+            </div>
+          </article>
 
-                  <div 
-                  style={{
-                 background: "rgba(255,255,255,0.05)", borderRadius: 4, 
-                 height: 4,
-                  marginTop: 4
-                   }}> 
+          <article className="dashboard-card">
+            <div className="dashboard-card-title">Top Selling Products</div>
+            {topProducts.length === 0 ? (
+              <p className="dashboard-empty">No sales yet</p>
+            ) : (
+              <div className="dashboard-list">
+                {topProducts.map(([name, qty], index) => (
+                  <div className="dashboard-product-row" key={name}>
+                    <span className="dashboard-rank">{index + 1}</span>
+                    <div>
+                      <div className="dashboard-row-title">{name}</div>
+                      <div className="dashboard-progress">
+                        <span style={{ width: `${(qty / topProducts[0][1]) * 100}%` }} />
+                      </div>
+                    </div>
+                    <strong>{qty} sold</strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </article>
 
-                    <div
-                     style={{ 
-                      background: "#22c55e", borderRadius: 4,
-                       height: 4,
-     width: `${(qty / (topProducts[0][1] || 1)) * 100}%` }} 
-     /> 
+          <article className="dashboard-card">
+            <div className="dashboard-card-title">Stock Alerts</div>
+            {stockAlerts.length === 0 ? (
+              <p className="dashboard-empty">All products are stocked</p>
+            ) : (
+              <div className="dashboard-list">
+                {stockAlerts.map((product) => (
+                  <div className="stock-alert-row" key={product.id}>
+                    <div>
+                      <div className="dashboard-row-title">{product.name}</div>
+                      <span>{product.category} | Min: {product.minStock}</span>
+                    </div>
+                    <strong className={product.stock === 0 ? "is-danger" : "is-warning"}>
+                      {product.stock} remaining
+                    </strong>
+                  </div>
+                ))}
+              </div>
+            )}
+          </article>
 
-                  </div> 
-                </div> 
-                <div style={{ color: "#94a3b8", fontSize: 12 }}>{qty} sold</div> 
-
-              </div> 
-
-            ))} 
-
-          </div> 
-          
-          {/* Stock Alerts */} 
-          <div className="dashboard-card" style={{ 
-            background: "#1e293b", 
-            borderRadius: 16, 
-            padding: 20, 
-            border: "1px solid rgba(255,255,255,0.06)" 
-            }}> 
-
-            <div style={{ color: "#fff", fontWeight: 700, marginBottom: 16 }}>
-              Stock Alerts ⚠️
-            </div> 
-            {stockAlerts.length === 0 ? 
-            <div
-             style={{
-               color: "#334155", 
-               fontSize: 13 
-              }}>
-                All products are stocked
-              </div> 
-              // else 
-              : stockAlerts.map(product => ( 
-              <div className="stock-alert-row" key={product.id} 
-              style={{ 
-                display: "flex",
-                 alignItems: "center",
-                  justifyContent: "space-between", 
-                  gap: 12, marginBottom: 12, paddingBottom: 12, 
-                  borderBottom: "1px solid rgba(255,255,255,0.05)" 
-                  }}> 
-
-                <div 
-                style={{ minWidth: 0 }}> 
-                  <div 
-                  style={{ 
-                    color: "#e2e8f0", 
-                    fontSize: 13,
-                     fontWeight: 600,
-                      overflow: "hidden",
-                       textOverflow: "ellipsis",
-                        whiteSpace: "nowrap"
-                         }}>{product.name}
-                         </div> 
-                  <div
-                   style={{ 
-                    color: "#64748b",
-                     fontSize: 11 
-                     }}>{product.category} · Min: {product.minStock}
-                     </div> 
-                </div> 
-
-                <div 
-                style={{ 
-                  color: product.stock === 0 ? "#f87171"
-                  // else  
-                  : "#fbbf24",
-                   fontSize: 13, 
-                   fontWeight: 800, 
-                   flexShrink: 0 
-                   }}>
-                  {product.stock} remaining
-                </div> 
-              </div> 
-            ))} 
-
-          </div> 
-          {/* Recent Transactions */} 
-          <div
-           className="dashboard-card dashboard-wide-card"
-            style={{
-               background: "#1e293b",
-                borderRadius: 16,
-                 padding: 20,
-                  border: "1px solid rgba(255,255,255,0.06)", 
-                  gridColumn: "1/-1" 
-                  }}> 
-
-            <div
-             style={{ 
-              color: "#fff", 
-              fontWeight: 700,
-               marginBottom: 16
-                }}>Recent Transactions
-                </div> 
-
-            {recentTxns.length === 0 ? 
-            <div 
-            style={{
-               color: "#334155",
-                fontSize: 13 
-              }}>No transactions in the last 7 days
-              </div> :
-            recentTxns.map(t => ( 
-
-              <div className="transaction-row" key={t.id} 
-              style={{ 
-                display: "flex",
-                 alignItems: "center",
-                  gap: 14, 
-                  padding: "10px 0",
-                   borderBottom: "1px solid rgba(255,255,255,0.05)"
-                    }}> 
-
-                <div 
-                style={{
-                   width: 36, 
-                   height: 36,
-                    borderRadius: 10,
-                     background: "rgba(34,197,94,0.1)",
-                      display: "flex", 
-                      alignItems: "center", 
-                      justifyContent: "center",
-                       color: "#22c55e", 
-                       fontSize: 16 }}>🧾</div> 
-
-                <div 
-                style={{ flex: 1 }}> 
-
-                  <div 
-                  style={{
-                     color: "#e2e8f0",
-                      fontSize: 13,
-                       fontWeight: 600
-                        }}>{t.id}
-                        </div> 
-                  <div style={{
-                     color: "#64748b", 
-                     fontSize: 11 
-                     }}>
-                    {fmtDate(t.timestamp)} · {t.cashierName} · {t.method}
-                    </div> 
-                </div> 
-                <div 
-                style={{ 
-                  color: "#22c55e",
-                   fontWeight: 700, 
-                   fontSize: 14 
-                   }}>{fmt(t.total, cur)}
-                   </div> 
-                <div 
-                style={{
-                   padding: "3px 10px",
-                    borderRadius: 6,
-                     background: "rgba(34,197,94,0.1)",
-                      color: "#22c55e", 
-                      fontSize: 11, 
-                      fontWeight: 600 
-                      }}>{t.status}
-                      </div> 
-              </div> 
-            ))} 
-          </div> 
-        </div> 
-      </div> 
-    </div> 
-  ); 
-}; 
+          <article className="dashboard-card dashboard-wide-card">
+            <div className="dashboard-card-title">Recent Transactions</div>
+            {recentTxns.length === 0 ? (
+              <p className="dashboard-empty">No transactions in the last 7 days</p>
+            ) : (
+              <div className="dashboard-list">
+                {recentTxns.map((txn) => (
+                  <div className="transaction-row" key={txn.id}>
+                    <div className="dashboard-transaction-icon">TX</div>
+                    <div>
+                      <div className="dashboard-row-title">{txn.id}</div>
+                      <span>
+                        {fmtDate(txn.timestamp)} | {txn.cashierName} | {txn.method}
+                      </span>
+                    </div>
+                    <strong>{fmt(txn.total, cur)}</strong>
+                    <span className="dashboard-status">{txn.status || "paid"}</span>
+                  </div>
+                ))}
+              </div>
+            )}
+          </article>
+        </section>
+      </section>
+    </main>
+  );
+};
