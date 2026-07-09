@@ -1,9 +1,6 @@
 // @ts-nocheck
-import { useState } from "react";
 import { LS } from "../utils/storage";
 import { fmt, fmtDate } from "../utils/format";
-
-const DASHBOARD_RESET_KEY = "pos_dashboard_history_reset_v1";
 
 const getTxnTime = (txn) => {
   const numericTime = Number(txn?.timestamp);
@@ -15,15 +12,6 @@ const getTxnTime = (txn) => {
 
 export const DashboardScreen = ({ settings }) => {
   const cur = settings.currency || "\u20a6";
-  useState(() => {
-    if (!LS.get(DASHBOARD_RESET_KEY, false)) {
-      LS.set("pos_transactions", []);
-      LS.set(DASHBOARD_RESET_KEY, true);
-      return 1;
-    }
-
-    return 0;
-  });
 
   const txns = LS.get("pos_transactions", []).sort(
     (a, b) => getTxnTime(b) - getTxnTime(a)
