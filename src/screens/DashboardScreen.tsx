@@ -15,7 +15,7 @@ const getTxnTime = (txn) => {
 
 export const DashboardScreen = ({ settings }) => {
   const cur = settings.currency || "\u20a6";
-  const [, setResetToken] = useState(() => {
+  useState(() => {
     if (!LS.get(DASHBOARD_RESET_KEY, false)) {
       LS.set("pos_transactions", []);
       LS.set(DASHBOARD_RESET_KEY, true);
@@ -24,12 +24,6 @@ export const DashboardScreen = ({ settings }) => {
 
     return 0;
   });
-
-  const clearDashboardHistory = () => {
-    LS.set("pos_transactions", []);
-    LS.set(DASHBOARD_RESET_KEY, true);
-    setResetToken((value) => value + 1);
-  };
 
   const txns = LS.get("pos_transactions", []).sort(
     (a, b) => getTxnTime(b) - getTxnTime(a)
@@ -143,16 +137,7 @@ export const DashboardScreen = ({ settings }) => {
             <p className="dashboard-eyebrow">Overview</p>
             <h2 className="dashboard-heading">Dashboard</h2>
           </div>
-          <div className="dashboard-header-actions">
-            <button
-              className="dashboard-clear-button"
-              onClick={clearDashboardHistory}
-              type="button"
-            >
-              Clear Dashboard
-            </button>
-            <div className="dashboard-date">{fmtDate(Date.now())}</div>
-          </div>
+          <div className="dashboard-date">{fmtDate(Date.now())}</div>
         </header>
 
         <section className="dashboard-stats" aria-label="Dashboard summary">
