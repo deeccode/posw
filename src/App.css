@@ -261,26 +261,6 @@ table {
   font-weight: 600;
 }
 
-.dashboard-header-actions {
-  display: flex;
-  align-items: center;
-  justify-content: flex-end;
-  gap: 10px;
-  flex-wrap: wrap;
-}
-
-.dashboard-clear-button {
-  min-height: 36px;
-  padding: 0 14px;
-  border: 1px solid rgba(248, 113, 113, 0.38);
-  border-radius: 8px;
-  background: rgba(248, 113, 113, 0.1);
-  color: #fca5a5;
-  cursor: pointer;
-  font-size: 12px;
-  font-weight: 800;
-}
-
 .dashboard-stats,
 .reports-kpis {
   display: grid;
@@ -798,16 +778,6 @@ table {
 
   .dashboard-date {
     white-space: normal;
-  }
-
-  .dashboard-header-actions {
-    align-items: stretch;
-    justify-content: flex-start;
-    width: 100%;
-  }
-
-  .dashboard-clear-button {
-    width: 100%;
   }
 
   .reports-periods {
